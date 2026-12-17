@@ -6,7 +6,7 @@ use crate::rkerr;
 use crate::rknn_sys;
 use crate::tensor::RknnMemSyncMode;
 use bytemuck::Pod;
-use std::{marker::PhantomData, ptr, ptr::NonNull, slice, sync::Arc};
+use std::{marker::PhantomData, os::raw::c_void, ptr, ptr::NonNull, slice, sync::Arc};
 
 /// Memory allocated by the RKNN runtime (`rknn_create_mem`), released when dropped.
 ///
@@ -70,6 +70,46 @@ impl RknnTensorMemory<'_> {
             )));
         }
         Ok(mem)
+    }
+
+    /// Wraps an existing DMA-BUF (for example a VPSS frame buffer) as tensor memory.
+    ///
+    /// The wrapper is owned by the returned value and released with `rknn_destroy_mem`,
+    /// which only frees the descriptor, never the buffer itself. It holds its own
+    /// `Arc` to the context, so it may outlive the [`crate::prelude::Rknn`] it came
+    /// from and is still released through a live context. The buffer behind `fd`
+    /// must stay valid for at least `size` bytes from `offset` until every use of this
+    /// memory (every `run` it is bound to) is over. Nothing is written to the buffer here.
+    ///
+    /// # Safety
+    ///
+    /// `fd` and `virt_addr` must refer to the same buffer, which must be valid for at
+    /// least `size` bytes starting at `offset` and remain valid for the lifetime of the
+    /// returned memory and any run that uses it.
+    pub(crate) unsafe fn from_fd(
+        ctx: &Arc<Context>,
+        fd: i32,
+        virt_addr: *mut c_void,
+        size: u32,
+        offset: i32,
+    ) -> Result<RknnTensorMemory<'static>, Error> {
+        // SAFETY: the caller guarantees `fd`/`virt_addr` describe a valid buffer, and
+        // `ctx` is a live context.
+        let raw = unsafe {
+            rknn_sys::rknn_create_mem_from_fd(ctx.handle, fd, virt_addr, size, offset)
+        };
+        let raw = NonNull::new(raw)
+            .ok_or_else(|| Error("rknn_create_mem_from_fd failed.".to_string()))?;
+        Ok(RknnTensorMemory {
+            ctx: ctx.clone(),
+            raw,
+            _owner: PhantomData,
+        })
+    }
+
+    /// True when this memory was created from (and releases through) `ctx`.
+    pub(crate) fn belongs_to(&self, ctx: &Arc<Context>) -> bool {
+        Arc::ptr_eq(&self.ctx, ctx)
     }
 
     /// Re-labels the lifetime. Only for memory that the owning type keeps private.

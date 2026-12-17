@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- **External DMA-BUF memory**: `Rknn::create_mem_from_fd` wraps an existing DMA-BUF (for
+  example a VPSS crop frame) as `RknnTensorMemory`, and `Rknn::set_io_mem_external` binds
+  such memory to a model input or output (`rknn_set_io_mem`) without taking ownership — the
+  caller keeps the wrapper (and the frame behind it) alive for as long as a run can use it.
+
 ## [v0.3.0] / rknn-sys-rs [v0.2.0]
 
 ### Breaking

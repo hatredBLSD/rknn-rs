@@ -13,13 +13,18 @@ fn main() {
         println!("cargo:rustc-link-lib=rknnrt");
     }
 
+    let mut wrapper = String::from("#include \"rknn_api.h\"\n");
+    if env::var("CARGO_FEATURE_MATMUL").is_ok() {
+        wrapper.push_str("#include \"rknn_matmul_api.h\"\n");
+    }
+
     // The bindgen::Builder is the main entry point
     // to bindgen, and lets you build up options for
     // the resulting bindings.
     let bindings = bindgen::Builder::default()
         // The input header we would like to generate
         // bindings for.
-        .header("wrapper.h")
+        .header_contents("wrapper.h", &wrapper)
         // Tell cargo to invalidate the built crate whenever any of the
         // included header files changed.
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))

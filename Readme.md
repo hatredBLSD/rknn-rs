@@ -23,6 +23,16 @@ Migrating to version 0.2.x or 0.3.x involves API changes. Please refer to the Ch
 
 Just add the `rknnmrt` feature gate into your `Cargo.toml`.
 
+## Cargo features
+
+  * **`matmul`** (enabled by default): matrix multiplication API (`RknnMatmul`), supported
+    on RK356x / RK3576 / RK3588. **RV1103 and RV1106 do not support matmul**: disable default
+    features when building for them so `rknn_matmul_api.h` bindings are not generated:
+    ```toml
+    [dependencies]
+    rknn-rs = { version = "0.3.0", default-features = false, features = ["rknnmrt"] }
+    ```
+
 ## Example
 
 ```rust

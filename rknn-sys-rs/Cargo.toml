@@ -13,3 +13,4 @@ bindgen = "0.73.2"
 
 [features]
 rknnmrt = []
+matmul = []

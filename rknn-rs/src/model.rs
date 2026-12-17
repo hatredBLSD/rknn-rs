@@ -1292,6 +1292,32 @@ impl Rknn {
         RknnTensorMemory::alloc(&self.ctx, size, Some(alloc_flags))
     }
 
+    /// Wraps an existing DMA-BUF as tensor memory (for example a VPSS crop frame).
+    ///
+    /// `fd`, `virt_addr` and `size` describe one buffer (as returned by the media stack,
+    /// e.g. `RK_MPI_MMZ_Handle2Fd` + `RK_MPI_MB_Handle2VirAddr` + `RK_MPI_MB_GetSize`).
+    /// Nothing is written to the buffer. Bind it with [`Rknn::set_io_mem_external`].
+    ///
+    /// Unlike memory from [`Rknn::create_mem`], the returned wrapper is not tied to the
+    /// borrow of this `Rknn` — it holds its own reference to the context, so it can be
+    /// passed to [`Rknn::set_io_mem_external`] and outlive the `Rknn` value itself.
+    ///
+    /// # Safety
+    ///
+    /// `fd` and `virt_addr` must refer to the same buffer, valid for at least `size` bytes
+    /// starting at `offset`. The buffer must stay valid until this memory is dropped and
+    /// no `run` that was bound to it can still be in flight — with a VPSS frame that
+    /// typically means releasing the frame to the pool only after the run finished.
+    pub unsafe fn create_mem_from_fd(
+        &self,
+        fd: i32,
+        virt_addr: *mut c_void,
+        size: u32,
+        offset: i32,
+    ) -> Result<RknnTensorMemory<'static>, Error> {
+        RknnTensorMemory::from_fd(&self.ctx, fd, virt_addr, size, offset)
+    }
+
     /// Allocates memory for an input or output and binds it (`rknn_set_io_mem`).
     ///
     /// `attr` must describe one of the model's own layouts for that tensor (index, name,
@@ -1300,7 +1326,7 @@ impl Rknn {
     /// of those layouts, so the runtime can never write past it. Returns an id for
     /// [`Rknn::io_mem`].
     pub fn set_io_mem(&mut self, attr: &RknnTensorAttr) -> Result<RknnIoMemId, Error> {
-        self.bind_io_mem(attr, None)
+        self.alloc_and_bind_io_mem(attr, None)
     }
 
     /// Like [`Rknn::set_io_mem`], with [`RknnMemAllocFlags`] (`rknn_create_mem2`).
@@ -1309,7 +1335,72 @@ impl Rknn {
         attr: &RknnTensorAttr,
         alloc_flags: u64,
     ) -> Result<RknnIoMemId, Error> {
-        self.bind_io_mem(attr, Some(alloc_flags))
+        self.alloc_and_bind_io_mem(attr, Some(alloc_flags))
+    }
+
+    /// Binds existing tensor memory to the input or output `attr` describes
+    /// (`rknn_set_io_mem`) — for example a VPSS frame wrapped with
+    /// [`Rknn::create_mem_from_fd`], for zero-copy input without copying the frame.
+    ///
+    /// This is a thin wrapper over `rknn_set_io_mem`: it takes no ownership and stores
+    /// nothing. `memory` stays yours — keep it alive (and the VPSS frame it wraps) until
+    /// every run that can still use the binding has finished, and rebind before a run
+    /// whenever the buffer changes. The binding itself dies with the context.
+    ///
+    /// `attr` must describe one of the model's own layouts for that tensor (index, name,
+    /// format, dims and strides as returned by [`Rknn::tensor_attr`]); its type,
+    /// quantisation and `pass_through` may be changed. The buffer must hold at least as
+    /// many bytes as that layout needs.
+    ///
+    /// Not usable with `RknnOutsideMem::WeightsAndInternal` — there every tensor must
+    /// stay bound for the whole life of the context, so use [`Rknn::set_io_mem`].
+    ///
+    /// # Safety
+    ///
+    /// `memory` must not be released (and the buffer it wraps must not be returned to a
+    /// pool or unmapped) while the runtime can still read or write it: not before `run`
+    /// finished, and not before a later `rknn_set_io_mem` replaced this binding.
+    pub unsafe fn set_io_mem_external(
+        &self,
+        memory: &RknnTensorMemory,
+        attr: &RknnTensorAttr,
+    ) -> Result<(), Error> {
+        if !memory.belongs_to(&self.ctx) {
+            return Err(Error(
+                "Tensor memory belongs to a different RKNN context.".to_string(),
+            ));
+        }
+        if matches!(
+            self.outside_mem,
+            Some(RknnOutsideMem::WeightsAndInternal { .. })
+        ) {
+            return Err(Error(
+                "set_io_mem_external is not available with RknnOutsideMem::WeightsAndInternal; use set_io_mem.".to_string(),
+            ));
+        }
+        let mut raw_attr = attr.to_raw()?;
+        let (_is_output, model_attrs) = self.model_attrs_for(attr)?;
+        let needed = io_mem_alloc_size(attr, &model_attrs).ok_or_else(|| {
+            Error(format!(
+                "Tensor {} ({:?}): format, dims and strides must match one of the model's own layouts for it.",
+                attr.index, attr.name
+            ))
+        })?;
+        let have = memory.size()? as u64;
+        if have < needed {
+            return Err(Error(format!(
+                "Tensor {} ({:?}): bound memory is {} bytes, at least {} are needed.",
+                attr.index, attr.name, have, needed
+            )));
+        }
+        // SAFETY: `memory` and its buffer outlive the call per the # Safety contract, and
+        // it holds at least as many bytes as any layout the runtime can use for this tensor.
+        let result =
+            unsafe { rknn_sys::rknn_set_io_mem(self.handle(), memory.raw_ptr(), &mut raw_attr) };
+        if result != 0 {
+            return rkerr!("rknn_set_io_mem failed.", result);
+        }
+        Ok(())
     }
 
     /// Binds memory for input `index` in its current layout and type.
@@ -1368,7 +1459,7 @@ impl Rknn {
         Ok((is_output, found.into_iter().map(|(_, m)| m).collect()))
     }
 
-    fn bind_io_mem(
+    fn alloc_and_bind_io_mem(
         &mut self,
         attr: &RknnTensorAttr,
         alloc_flags: Option<u64>,

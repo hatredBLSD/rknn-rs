@@ -11,4 +11,6 @@ bytemuck = "1.23.2"
 rknn-sys-rs = { version = "0.2.0", path = "../rknn-sys-rs" }
 
 [features]
+default = ["matmul"]
+matmul = ["rknn-sys-rs/matmul"]
 rknnmrt = ["rknn-sys-rs/rknnmrt"]

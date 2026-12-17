@@ -7,6 +7,7 @@ use std::{os::raw::c_void, ptr, ptr::NonNull, sync::Arc};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContextKind {
     Model,
+    #[cfg(feature = "matmul")]
     Matmul,
 }
 
@@ -86,6 +87,7 @@ impl Drop for Context {
                 ContextKind::Model => {
                     rknn_sys::rknn_destroy(self.handle);
                 }
+                #[cfg(feature = "matmul")]
                 ContextKind::Matmul => {
                     rknn_sys::rknn_matmul_destroy(self.handle);
                 }
