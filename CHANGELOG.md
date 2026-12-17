@@ -7,6 +7,8 @@
 - **RV1103 zero-copy inference**: Added `Rknn::set_io_mem` for binding memory allocated by
   `create_mem` / `create_mem2` to model inputs and outputs. Outputs can be read directly from
   `RknnTensorMemory` after `run`, without `rknn_inputs_set` or `rknn_outputs_get`.
+- **RV1103 external memory**: Added `Rknn::create_mem_from_fd` for wrapping an existing DMA-BUF
+  as `RknnTensorMemory`, with automatic cleanup through `rknn_destroy_mem`.
 
 ### Fixed
 

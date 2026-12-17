@@ -805,6 +805,33 @@ pub mod prelude {
             })
         }
 
+        /// Create tensor memory from an existing DMA-BUF file descriptor.
+        ///
+        /// # Safety
+        ///
+        /// `fd` and `virt_addr` must refer to the same buffer, which must be valid for at least
+        /// `size` bytes starting at `offset` and remain valid for the lifetime of the returned
+        /// [`RknnTensorMemory`].
+        pub unsafe fn create_mem_from_fd<'a>(
+            &'a self,
+            fd: i32,
+            virt_addr: *mut c_void,
+            size: u32,
+            offset: i32,
+        ) -> Result<RknnTensorMemory<'a>, Error> {
+            let raw = unsafe {
+                rknn_sys::rknn_create_mem_from_fd(self.context, fd, virt_addr, size, offset)
+            };
+            if raw.is_null() {
+                return Err(Error("rknn_create_mem_from_fd failed.".to_string()));
+            }
+            Ok(RknnTensorMemory {
+                context: self.context,
+                raw,
+                _owner: PhantomData,
+            })
+        }
+
         /// Bind tensor memory to a model input or output for zero-copy inference.
         ///
         /// Use attributes returned by [`Rknn::input_attrs`] or [`Rknn::output_attrs`].
